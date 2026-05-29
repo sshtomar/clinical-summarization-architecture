@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Consistency &amp; Correctness · Clinical Summarization</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><span class="dot"></span> Clinical Summarization · Architecture</a>
+    <nav class="nav">
+      <a href="index.html">Architecture</a>
+      <a href="agent-design.html">Agent Design</a>
+      <a href="data-model.html">Data Model</a>
+      <a href="consistency.html" class="active">Consistency &amp; Correctness</a>
+    </nav>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="hero">
+    <div class="eyebrow">Consistency &amp; Correctness</div>
+    <h1>Which guarantees we owe a clinician</h1>
+    <p class="lede">We don't implement replication or consensus; Azure does. Our job is to know the
+    failure modes well enough to pick the right consistency level, and to separate the guarantees that
+    are clinically non-negotiable from the ones we can relax to stay fast and cheap.</p>
+  </div>
+
+  <div class="callout danger">
+    <span class="label">The anomaly that defines our bar</span>
+    A clinician saves a visit, navigates to the patient timeline, and <strong>does not see the visit they
+    just entered</strong>, or sees visits out of order. In most apps that's a refresh. In a clinical app
+    it's a decision made on incomplete information. This is what we are designing against.
+  </div>
+
+  <h2>Replication-lag anomalies (DDIA Ch 5)</h2>
+  <p>Managed stores replicate asynchronously by default. Three lag anomalies map directly to clinical
+  failure modes:</p>
+  <table>
+    <thead><tr><th>Anomaly</th><th>What the clinician experiences</th><th>Guarantee we need</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Read-your-own-writes</strong></td><td>Enters a visit, then it's missing from the timeline</td><td>Session consistency, at minimum</td></tr>
+      <tr><td><strong>Monotonic reads</strong></td><td>Sees a visit, refreshes, it vanishes (read hit a lagging replica)</td><td>Monotonic reads</td></tr>
+      <tr><td><strong>Consistent prefix reads</strong></td><td>Sees the follow-up note before the visit it follows</td><td>Consistent prefix (causal order)</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Mapping to Cosmos DB consistency levels</h2>
+  <p>Cosmos exposes these as tunable levels. We choose deliberately rather than accepting a default and
+  getting bitten (DDIA Ch 5 &amp; Ch 9):</p>
+  <div class="grid grid-3">
+    <div class="card">
+      <span class="pill">Strong</span>
+      <h3>Linearizable</h3>
+      <p>Most expensive (Ch 9, "The Cost of Linearizability"): higher latency, single-region write
+      penalty. Reserve for anything we deem a true point of clinical truth, not the whole UI.</p>
+    </div>
+    <div class="card">
+      <span class="pill azure">Bounded staleness</span>
+      <h3>Lag with a ceiling</h3>
+      <p>Reads lag writes by at most <em>K</em> versions or <em>T</em> seconds. Good fit for cross-region
+      reads where we can state and bound the staleness window to the team.</p>
+    </div>
+    <div class="card">
+      <span class="pill azure">Session</span>
+      <h3>Read-your-own-writes</h3>
+      <p>Our likely default for the clinician's own session: guarantees they see their own writes and reads
+      stay monotonic, at low cost. The anomaly in the banner above is exactly what this prevents.</p>
+    </div>
+  </div>
+  <div class="callout">
+    <span class="label">Proposed default</span>
+    <strong>Session consistency</strong> for the clinician's interactive timeline (kills the read-your-own-writes
+    and monotonic-read anomalies); <strong>bounded staleness</strong> for cross-region/secondary reads with a
+    stated window. Escalate specific operations to strong only where we can name why.
+  </div>
+
+  <h2>Isolation &amp; write skew (DDIA Ch 7)</h2>
+  <p>For clinical-grade correctness we need to know what guarantee we're actually getting under concurrency.
+  Weak isolation hides subtle bugs that are unacceptable when the data is medical.</p>
+  <div class="card">
+    <h3>A write-skew example that matters here</h3>
+    <p>Two clinicians concurrently review the same patient and each decides "someone else will follow up on
+    this critical lab, so I won't." Each reads a state where a follow-up appears covered; both skip it. Under
+    snapshot isolation this <em>write skew</em> passes silently. The premise each acted on was invalidated by
+    the other's concurrent action.</p>
+    <p>The lesson from Ch 7 is to identify which clinical invariants ("a critical result must have exactly one
+    owner") need serializable isolation or an explicit constraint, and not to assume read-committed/snapshot
+    is enough just because it's the default. Skim the serializability internals; <em>understand the guarantee.</em></p>
+  </div>
+
+  <h2>Timeliness vs. integrity (DDIA Ch 12)</h2>
+  <p>Kleppmann's most useful distinction for us. They are different guarantees and we owe them differently:</p>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>Timeliness: is it current?</h3>
+      <p>Whether the reader sees the latest state. A summary lagging the newest visit by seconds is a
+      <em>timeliness</em> gap. <strong>We can sometimes relax this</strong> (bounded, disclosed, and
+      guarded by the staleness check) to stay fast and cheap.</p>
+    </div>
+    <div class="card">
+      <h3>Integrity: is it correct &amp; not lost?</h3>
+      <p>Whether data is corrupted, duplicated, or dropped. A double-summarized visit or a lost event is an
+      <em>integrity</em> violation. <strong>This we never relax.</strong> The idempotent, append-only,
+      provenance-tagged design exists to guarantee integrity even when timeliness slips.</p>
+    </div>
+  </div>
+  <div class="callout truth">
+    <span class="label">The end-to-end argument</span>
+    Integrity is enforced end-to-end, not by trusting any single hop. The idempotency key
+    (<a href="agent-design.html">Agent Design</a>) and the immutable event log are the end-to-end checks:
+    even with at-least-once delivery and lagging replicas, the <em>effect</em> stays correct.
+  </div>
+
+  <h2>HIPAA, audit &amp; privacy (DDIA Ch 12)</h2>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>Reconstructable audit trail</h3>
+      <p>Event sourcing gives HIPAA what it wants for free: an immutable record of what happened.
+      Combined with <code>as_of_event_offset</code> on each summary, we can answer "what did the system
+      show clinician X at time T" precisely.</p>
+    </div>
+    <div class="card">
+      <h3>PHI through an LLM</h3>
+      <p>Ch 12's "Privacy and Tracking" is our pre-build checklist: data residency for the model
+      endpoint, retention of prompts/outputs, consent scope, and de-identification boundaries. Raise these
+      with the health system <em>before</em> building, not after.</p>
+    </div>
+  </div>
+
+  <h2>Distributed-systems humility (DDIA Ch 8)</h2>
+  <p>One careful read of "Unreliable Clocks" earns its keep: <strong>never order clinical events by wall-clock
+  timestamps across services.</strong> Clock skew means a later event can carry an earlier timestamp. This is
+  precisely why ordering lives in the <em>event log offset</em>, not in <code>occurred_at</code>. The log's
+  position is the authoritative order.</p>
+
+  <h2>Summary: the guarantees, ranked</h2>
+  <table>
+    <thead><tr><th>Concern</th><th>Posture</th><th>Mechanism</th></tr></thead>
+    <tbody>
+      <tr><td>Integrity (no loss/dup/corruption)</td><td><strong>Never relax</strong></td><td>Append-only log + idempotency key</td></tr>
+      <tr><td>Clinician sees own writes</td><td><strong>Required</strong></td><td>Cosmos session consistency</td></tr>
+      <tr><td>Correct event ordering</td><td><strong>Required</strong></td><td>Log offset, not wall clock</td></tr>
+      <tr><td>Clinical invariants under concurrency</td><td><strong>Case-by-case</strong></td><td>Serializable / explicit constraint where named</td></tr>
+      <tr><td>Summary timeliness (freshness)</td><td>Relaxable, bounded &amp; disclosed</td><td>Staleness guard + bounded staleness reads</td></tr>
+      <tr><td>Global linearizability everywhere</td><td>Avoid paying for it</td><td>Reserve strong consistency for named points</td></tr>
+    </tbody>
+  </table>
+
+  <div class="pager">
+    <a href="data-model.html"><div class="dir">← Prev</div><div class="ttl">Data Model &amp; Schema</div></a>
+    <a class="next" href="index.html"><div class="dir">Back to start →</div><div class="ttl">System Architecture</div></a>
+  </div>
+
+  <footer class="site">Clinical Summarization · Architecture working doc</footer>
+</div>
+
+</body>
+</html>

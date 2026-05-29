@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Clinical Summarization · System Architecture</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><span class="dot"></span> Clinical Summarization · Architecture</a>
+    <nav class="nav">
+      <a href="index.html" class="active">Architecture</a>
+      <a href="agent-design.html">Agent Design</a>
+      <a href="data-model.html">Data Model</a>
+      <a href="consistency.html">Consistency &amp; Correctness</a>
+    </nav>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="hero">
+    <div class="eyebrow">System Architecture · v0.1 · for team review</div>
+    <h1>Longitudinal clinical summarization,<br>built as a derived-data system</h1>
+    <p class="lede">Treat the clinical event stream as the immutable source of truth. Treat every
+    LLM summary as regenerable derived data. Use Kleppmann's failure-mode catalog to decide
+    exactly which guarantees we owe a clinician, and which we can relax to stay fast and cheap.</p>
+  </div>
+
+  <div class="callout">
+    <span class="label">The frame to hold</span>
+    <strong>Events are truth; summaries are derived.</strong> The source of truth is the stream of
+    clinical events: visits, notes, observations. The summaries the LLM produces are derived data:
+    always recomputable from source events, never authoritative clinical records, and regenerable
+    when the model or prompt changes. Almost every hard decision below is a derived-data decision.
+  </div>
+
+  <h2>The architecture at a glance</h2>
+  <div class="diagram">
+    <svg viewBox="0 0 1080 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="System architecture diagram">
+      <defs>
+        <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L8,3 L0,6 Z" fill="#8c959f"/>
+        </marker>
+        <marker id="arrowAmber" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L8,3 L0,6 Z" fill="#d97706"/>
+        </marker>
+        <marker id="arrowViolet" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L8,3 L0,6 Z" fill="#7c3aed"/>
+        </marker>
+      </defs>
+
+      <style>
+        .box { fill:#ffffff; stroke:#d1d9e0; stroke-width:1.5; }
+        .t   { fill:#1f2328; font-family:-apple-system,Segoe UI,sans-serif; font-weight:700; font-size:14px; }
+        .s   { fill:#57606a; font-family:-apple-system,Segoe UI,sans-serif; font-size:11px; }
+        .az  { fill:#0969da; font-family:SF Mono,monospace; font-size:10.5px; }
+        .tag { fill:#ffffff; font-family:-apple-system,Segoe UI,sans-serif; font-weight:700; font-size:9.5px; }
+        .lbl { fill:#8c959f; font-family:SF Mono,monospace; font-size:10px; }
+        .ln  { stroke:#8c959f; stroke-width:1.6; fill:none; }
+        .lnA { stroke:#d97706; stroke-width:1.8; fill:none; }
+        .lnV { stroke:#7c3aed; stroke-width:1.8; fill:none; }
+        .lnDash { stroke:#0f766e; stroke-width:1.6; fill:none; stroke-dasharray:5 4; }
+      </style>
+
+      <!-- SOURCES -->
+      <text x="40" y="58" class="lbl">CLINICAL SOURCES</text>
+      <rect x="40" y="68"  width="160" height="30" rx="7" class="box"/>
+      <text x="52" y="87" class="t" font-size="12">EHR / EMR systems</text>
+      <rect x="40" y="104" width="160" height="30" rx="7" class="box"/>
+      <text x="52" y="123" class="t" font-size="12">Clinician notes</text>
+      <rect x="40" y="140" width="160" height="30" rx="7" class="box"/>
+      <text x="52" y="159" class="t" font-size="12">Labs &amp; observations</text>
+      <rect x="40" y="176" width="160" height="30" rx="7" class="box"/>
+      <text x="52" y="195" class="t" font-size="12">FHIR / HL7 feeds</text>
+
+      <!-- arrows sources -> event log -->
+      <path class="ln" d="M200,137 L242,137" marker-end="url(#arrow)"/>
+      <text x="205" y="128" class="lbl">ingest</text>
+
+      <!-- EVENT LOG (truth) -->
+      <rect x="250" y="60" width="190" height="160" rx="12" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+      <rect x="262" y="72" width="120" height="18" rx="9" fill="#d97706"/>
+      <text x="270" y="85" class="tag">SOURCE OF TRUTH</text>
+      <text x="265" y="116" class="t">Immutable Clinical</text>
+      <text x="265" y="134" class="t">Event Log</text>
+      <text x="265" y="156" class="s">append-only · ordered</text>
+      <text x="265" y="171" class="s">partitioned by patient</text>
+      <text x="265" y="200" class="az">Azure Event Hubs</text>
+      <text x="265" y="213" class="az">(Kafka API)</text>
+
+      <!-- arrow event log -> agent -->
+      <path class="lnA" d="M440,110 L612,110" marker-end="url(#arrowAmber)"/>
+      <text x="470" y="101" class="lbl">stream of new visits</text>
+
+      <!-- SUMMARIZER AGENT -->
+      <rect x="620" y="60" width="190" height="120" rx="12" fill="#eff6fc" stroke="#0969da" stroke-width="2"/>
+      <text x="635" y="92" class="t">Summarization Agent</text>
+      <text x="635" y="113" class="s">assemble context →</text>
+      <text x="635" y="128" class="s">prompt → LLM → validate</text>
+      <text x="635" y="152" class="az">Container Apps / AKS</text>
+      <text x="635" y="165" class="az">+ Azure OpenAI</text>
+
+      <!-- CDC down to stores -->
+      <path class="ln" d="M320,220 L320,300" marker-end="url(#arrow)"/>
+      <path class="ln" d="M370,220 L520,300" marker-end="url(#arrow)"/>
+      <text x="300" y="262" class="lbl">CDC /</text>
+      <text x="300" y="275" class="lbl">change feed</text>
+
+      <!-- OLTP store -->
+      <rect x="230" y="305" width="190" height="86" rx="10" class="box"/>
+      <text x="244" y="332" class="t" font-size="13">Patient Store · OLTP</text>
+      <text x="244" y="351" class="s">live prior-visit context</text>
+      <text x="244" y="368" class="s">low-latency point lookups</text>
+      <text x="244" y="384" class="az">Cosmos DB / Azure SQL</text>
+
+      <!-- OLAP store -->
+      <rect x="450" y="305" width="190" height="86" rx="10" class="box"/>
+      <text x="464" y="332" class="t" font-size="13">Eval Store · OLAP</text>
+      <text x="464" y="351" class="s">cohort &amp; quality metrics</text>
+      <text x="464" y="368" class="s">eval datasets</text>
+      <text x="464" y="384" class="az">Synapse / Fabric / Delta</text>
+
+      <!-- OLTP feeds context into agent -->
+      <path class="ln" d="M420,330 C540,330 560,170 612,150" marker-end="url(#arrow)"/>
+      <text x="455" y="200" class="lbl">prior visits</text>
+      <text x="455" y="213" class="lbl">as context</text>
+
+      <!-- DERIVED SUMMARY STORE -->
+      <rect x="620" y="305" width="190" height="100" rx="12" fill="#f6f3fe" stroke="#7c3aed" stroke-width="2"/>
+      <rect x="632" y="316" width="98" height="18" rx="9" fill="#7c3aed"/>
+      <text x="640" y="329" class="tag">DERIVED DATA</text>
+      <text x="635" y="356" class="t">Summary Store</text>
+      <text x="635" y="375" class="s">regenerable · versioned</text>
+      <text x="635" y="389" class="s">provenance-tagged</text>
+      <text x="635" y="402" class="az">ADLS + serving store</text>
+
+      <!-- agent -> derived -->
+      <path class="lnV" d="M715,180 L715,300" marker-end="url(#arrowViolet)"/>
+      <text x="722" y="245" class="lbl">writes</text>
+      <text x="722" y="258" class="lbl">summary</text>
+
+      <!-- CLINICAL UI -->
+      <rect x="868" y="95" width="180" height="86" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="2"/>
+      <text x="882" y="123" class="t">Clinical UI</text>
+      <text x="882" y="141" class="s">serving API · timeline</text>
+      <text x="882" y="158" class="s">clinician-facing view</text>
+      <text x="882" y="174" class="az">App Service / APIM</text>
+
+      <!-- derived -> UI -->
+      <path class="lnV" d="M810,340 C870,340 920,250 940,185" marker-end="url(#arrowViolet)"/>
+      <text x="852" y="300" class="lbl">serve summary</text>
+
+      <!-- agent direct -> UI (optional live) -->
+      <path class="ln" d="M810,110 C835,110 845,120 866,125" marker-end="url(#arrow)"/>
+
+      <!-- REGENERATION LOOP -->
+      <rect x="700" y="455" width="200" height="64" rx="10" fill="#f6f8fa" stroke="#0f766e" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <text x="714" y="480" class="t" font-size="13" fill="#0f766e">Model / prompt change</text>
+      <text x="714" y="498" class="s">new version published →</text>
+      <text x="714" y="512" class="s">trigger re-derivation</text>
+
+      <path class="lnDash" d="M700,487 C420,487 320,300 320,222" marker-end="url(#arrow)"/>
+      <text x="360" y="430" class="lbl">replay event log → re-summarize → overwrite derived store</text>
+
+      <!-- legend handled in HTML below -->
+    </svg>
+    <div class="legend">
+      <span><i style="background:#d97706"></i> Source of truth (events)</span>
+      <span><i style="background:#7c3aed"></i> Derived data (summaries)</span>
+      <span><i style="background:#0969da"></i> Compute / agent</span>
+      <span><i style="background:#0f766e"></i> Serving &amp; regeneration</span>
+    </div>
+    <div class="caption">Ingest → append to immutable event log → agent assembles prior-visit context and summarizes → derived summaries served to the clinical UI. A model or prompt change replays the log to regenerate everything.</div>
+  </div>
+
+  <h2>Why this shape: the three load-bearing decisions</h2>
+
+  <div class="grid grid-3">
+    <div class="card">
+      <span class="pill tier1">DDIA Ch 11</span>
+      <h3>Event sourcing is the audit story</h3>
+      <p>HIPAA wants an immutable, reconstructable record of what happened. Store the log of clinical
+      events as truth and derive everything else, and you can reconstruct <em>"what the system knew and
+      showed at time T"</em> for an audit weeks later, for free.</p>
+    </div>
+    <div class="card">
+      <span class="pill tier1">DDIA Ch 3</span>
+      <h3>Two stores, not one</h3>
+      <p>Live retrieval of a patient's prior visits is OLTP-shaped (low-latency point lookups). Eval and
+      cohort analysis is OLAP-shaped (batch scans). Forcing both onto one engine compromises both, so we
+      split: a transactional store for context, an analytical store for evals.</p>
+    </div>
+    <div class="card">
+      <span class="pill tier1">DDIA Ch 12</span>
+      <h3>Derived data must be cheap to rebuild</h3>
+      <p>We will change the model and prompt repeatedly. Because summaries are derived, evolving them is
+      a <em>replay</em>, not a migration: re-run the agent over the event log and overwrite the summary
+      store. The architecture's whole job is to make that replay cheap and safe.</p>
+    </div>
+  </div>
+
+  <h2>The data flow, narrated</h2>
+  <ol>
+    <li><strong>Ingest.</strong> Clinical sources (EHR, notes, labs, FHIR/HL7 feeds) are normalized into
+    discrete clinical events and appended to the event log. The log is append-only, ordered, and
+    partitioned by patient ID.</li>
+    <li><strong>Fan out via change data capture.</strong> The log feeds two materialized stores: the
+    transactional patient store (for serving prior-visit context) and the analytical store (for evals
+    and quality metrics).</li>
+    <li><strong>Summarize.</strong> When a new visit event arrives, the agent assembles the patient's
+    prior-visit context from the OLTP store, prompts the LLM, validates the output, and writes a
+    <em>provenance-tagged</em> summary to the derived store.</li>
+    <li><strong>Serve.</strong> The clinical UI reads summaries from the derived store and renders the
+    patient timeline. Summaries are clearly marked as derived, never as authoritative records.</li>
+    <li><strong>Regenerate.</strong> When a better model or prompt ships, replay the event log to
+    re-derive every affected summary and overwrite the derived store. History stays intact because the
+    events never change.</li>
+  </ol>
+
+  <h2>How the concepts map to our Azure stack</h2>
+  <table>
+    <thead><tr><th>DDIA concept</th><th>Chapter</th><th>Azure service</th></tr></thead>
+    <tbody>
+      <tr><td>Source-of-truth event log</td><td>Ch 11</td><td><code>Azure Event Hubs (Kafka API) / Service Bus</code></td></tr>
+      <tr><td>Event sourcing + CDC</td><td>Ch 11</td><td><code>Cosmos DB change feed / Azure SQL CDC</code></td></tr>
+      <tr><td>Transactional patient store (OLTP)</td><td>Ch 3, 5</td><td><code>Azure SQL / Cosmos DB</code></td></tr>
+      <tr><td>Analytical / eval store (OLAP)</td><td>Ch 3</td><td><code>Synapse / Microsoft Fabric / Delta on ADLS</code></td></tr>
+      <tr><td>Derived data (summaries)</td><td>Ch 11, 12</td><td><code>Blob/ADLS + serving store, regenerable</code></td></tr>
+      <tr><td>Tunable consistency for the UI</td><td>Ch 5, 9</td><td><code>Cosmos DB consistency levels (session / bounded staleness)</code></td></tr>
+      <tr><td>Re-derivation / reprocessing pipeline</td><td>Ch 10, 11</td><td><code>Azure Batch / Spark on Fabric / ADF</code></td></tr>
+      <tr><td>Schema evolution at the FHIR/HL7 boundary</td><td>Ch 4</td><td>design discipline, not a service</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Open questions for the team</h2>
+  <div class="card">
+    <ul>
+      <li>What is the acceptable <strong>staleness window</strong> between a clinician saving a visit and
+      its summary appearing? This sets our Cosmos consistency level (see <a href="consistency.html">Consistency</a>).</li>
+      <li>Do we summarize <strong>synchronously on write</strong> or asynchronously off the stream? Affects
+      perceived latency vs. cost.</li>
+      <li>Where is the <strong>human-in-the-loop</strong> checkpoint before a summary is shown as clinical context?</li>
+      <li>What is our <strong>retention &amp; consent</strong> posture for PHI flowing through an LLM (Ch 12, Privacy)?</li>
+    </ul>
+  </div>
+
+  <div class="pager">
+    <a class="next" href="agent-design.html" style="margin-left:auto;">
+      <div class="dir">Next →</div>
+      <div class="ttl">Agent / LLM Design</div>
+    </a>
+  </div>
+
+  <footer class="site">
+    Clinical Summarization · Architecture working doc · grounded in <em>Designing Data-Intensive Applications</em> (Kleppmann)
+  </footer>
+</div>
+
+</body>
+</html>

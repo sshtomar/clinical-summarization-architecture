@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent / LLM Design · Clinical Summarization</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><span class="dot"></span> Clinical Summarization · Architecture</a>
+    <nav class="nav">
+      <a href="index.html">Architecture</a>
+      <a href="agent-design.html" class="active">Agent Design</a>
+      <a href="data-model.html">Data Model</a>
+      <a href="consistency.html">Consistency &amp; Correctness</a>
+    </nav>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="hero">
+    <div class="eyebrow">Agent / LLM Design</div>
+    <h1>The summarization agent</h1>
+    <p class="lede">The agent is a pure function of the event log: given a patient's events up to time T
+    and a pinned <code>(model, prompt)</code> version, it produces a summary. Make it idempotent,
+    provenance-tagged, and replayable, and most of the hard problems disappear.</p>
+  </div>
+
+  <div class="callout derived">
+    <span class="label">Design invariant</span>
+    Every summary is <strong>derived</strong> rather than authored. Same inputs + same version ⇒ same output.
+    That single property is what makes regeneration safe, audits truthful, and retries harmless.
+  </div>
+
+  <h2>The summarization pipeline</h2>
+  <div class="diagram">
+    <svg viewBox="0 0 600 740" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Summarization pipeline">
+      <style>
+        .nt{fill:#1f2328;font-family:-apple-system,Segoe UI,sans-serif;font-weight:600;font-size:12.5px;text-anchor:middle;}
+        .ns{fill:#57606a;font-family:-apple-system,Segoe UI,sans-serif;font-size:10.5px;text-anchor:middle;}
+        .el{fill:#57606a;font-family:SF Mono,monospace;font-size:10px;text-anchor:middle;}
+        .n{fill:#ffffff;stroke:#d1d9e0;stroke-width:1.5;}
+        .dec{fill:#eff6fc;stroke:#0969da;stroke-width:1.5;}
+        .term{fill:#f6f8fa;stroke:#aeb6c0;stroke-width:1.5;}
+        .fail{fill:#fef2f2;stroke:#cf222e;stroke-width:1.5;}
+        .der{fill:#f6f3fe;stroke:#7c3aed;stroke-width:1.5;}
+        .edge{stroke:#8c959f;stroke-width:1.5;fill:none;}
+        .dash{stroke-dasharray:5 4;}
+        .lblbg{fill:#f6f8fa;}
+      </style>
+      <defs>
+        <marker id="pa" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L7,3 L0,6 Z" fill="#8c959f"/>
+        </marker>
+      </defs>
+
+      <path class="edge" d="M300,68 L300,92" marker-end="url(#pa)"/>
+      <path class="edge" d="M300,144 L300,172" marker-end="url(#pa)"/>
+      <path class="edge" d="M300,228 L300,252" marker-end="url(#pa)"/>
+      <path class="edge" d="M300,308 L300,332" marker-end="url(#pa)"/>
+      <path class="edge" d="M300,388 L300,408" marker-end="url(#pa)"/>
+      <path class="edge" d="M300,462 L300,492" marker-end="url(#pa)"/>
+      <path class="edge" d="M300,548 L300,576" marker-end="url(#pa)"/>
+      <path class="edge" d="M300,638 L300,664" marker-end="url(#pa)"/>
+      <path class="edge" d="M385,120 L466,120" marker-end="url(#pa)"/>
+      <path class="edge" d="M215,438 C150,438 100,456 100,488" marker-end="url(#pa)"/>
+      <path class="edge" d="M100,546 L100,592" marker-end="url(#pa)"/>
+      <path class="edge dash" d="M250,460 C250,558 234,614 184,618" marker-end="url(#pa)"/>
+
+      <g><rect class="lblbg" x="318" y="153" width="30" height="14"/><text class="el" x="333" y="163">new</text></g>
+      <g><rect class="lblbg" x="314" y="469" width="48" height="14"/><text class="el" x="338" y="479">passes</text></g>
+      <g><rect class="lblbg" x="388" y="105" width="78" height="14"/><text class="el" x="427" y="115">already done</text></g>
+      <g><rect class="lblbg" x="120" y="459" width="32" height="14"/><text class="el" x="136" y="469">fails</text></g>
+      <g><rect class="lblbg" x="190" y="532" width="50" height="14"/><text class="el" x="215" y="542">sample</text></g>
+
+      <rect class="term" x="195" y="20" width="210" height="48" rx="24"/>
+      <text class="nt" x="300" y="40">New visit event</text>
+      <text class="ns" x="300" y="57">on the log</text>
+
+      <rect class="dec" x="215" y="96" width="170" height="48" rx="8"/>
+      <text class="nt" x="300" y="116">Idempotency</text>
+      <text class="ns" x="300" y="133">check</text>
+
+      <rect class="n" x="195" y="176" width="210" height="52" rx="8"/>
+      <text class="nt" x="300" y="198">Assemble context</text>
+      <text class="ns" x="300" y="215">prior visits from OLTP</text>
+
+      <rect class="n" x="195" y="256" width="210" height="52" rx="8"/>
+      <text class="nt" x="300" y="278">Build prompt</text>
+      <text class="ns" x="300" y="295">pinned template version</text>
+
+      <rect class="n" x="195" y="336" width="210" height="52" rx="8"/>
+      <text class="nt" x="300" y="358">LLM call</text>
+      <text class="ns" x="300" y="375">Azure OpenAI</text>
+
+      <rect class="dec" x="215" y="408" width="170" height="54" rx="8"/>
+      <text class="nt" x="300" y="430">Validate &amp;</text>
+      <text class="ns" x="300" y="447">guardrails</text>
+
+      <rect class="n" x="195" y="492" width="210" height="56" rx="8"/>
+      <text class="nt" x="300" y="516">Tag provenance</text>
+      <text class="ns" x="300" y="533">source events, versions</text>
+
+      <path class="der" d="M195,587 C195,580 405,580 405,587 V631 C405,638 195,638 195,631 Z"/>
+      <path class="der" style="fill:none" d="M195,587 C195,594 405,594 405,587"/>
+      <text class="nt" x="300" y="609">Write to</text>
+      <text class="ns" x="300" y="625">derived store</text>
+
+      <rect class="n" x="205" y="664" width="190" height="44" rx="8"/>
+      <text class="nt" x="300" y="690">Index for serving API</text>
+
+      <rect class="term" x="470" y="100" width="108" height="40" rx="20"/>
+      <text class="nt" x="524" y="124">Skip</text>
+
+      <rect class="fail" x="20" y="488" width="160" height="54" rx="8"/>
+      <text class="nt" x="100" y="510">Quarantine +</text>
+      <text class="ns" x="100" y="527">flag for review</text>
+
+      <path class="n" d="M20,603 C20,596 180,596 180,603 V645 C180,652 20,652 20,645 Z"/>
+      <path class="n" style="fill:none" d="M20,603 C20,610 180,610 180,603"/>
+      <text class="nt" x="100" y="625">Eval / OLAP</text>
+      <text class="ns" x="100" y="640">store</text>
+    </svg>
+    <div class="caption">Every box after the idempotency gate is deterministic given the pinned version. The validate step is where the clinical threat model lives.</div>
+  </div>
+
+  <h2>Exactly-once, by construction</h2>
+  <p>DDIA Ch 11 is blunt: in a stream system you get at-least-once delivery, so a visit can be delivered
+  twice or a worker can crash mid-summary. We don't want a visit double-summarized or silently dropped.
+  Rather than chase distributed exactly-once <em>delivery</em>, we make the <em>effect</em> idempotent.</p>
+
+  <div class="card">
+    <h3>The idempotency key</h3>
+    <p>Each summary write is keyed by a deterministic tuple. A retry recomputes the same key and overwrites
+    the same row, a no-op in effect.</p>
+<pre><code>summary_id = hash(
+    patient_id,
+    visit_event_offset,   // position in the log = "events up to T"
+    model_version,        // e.g. "gpt-4o-2025-11"
+    prompt_version        // e.g. "summ-v7"
+)</code></pre>
+    <p>Because the key includes the log offset and both versions, the same visit at the same model/prompt
+    always lands in the same place. Reprocessing for a <em>new</em> version writes new rows without
+    touching the old ones, which is exactly what the audit trail needs.</p>
+  </div>
+
+  <h2>Provenance: what every summary carries</h2>
+  <p>A clinician (or an auditor) must be able to ask "where did this come from?" and get an exact answer.
+  Each derived summary stores the inputs that produced it:</p>
+<pre><code>{
+  "summary_id": "a91f…",
+  "patient_id": "P-00482",
+  "as_of_event_offset": 10427,        // reconstructs "what we knew at T"
+  "source_event_ids": ["E-9981", "E-9990", "E-10012"],
+  "model_version": "gpt-4o-2025-11",
+  "prompt_version": "summ-v7",
+  "generated_at": "2026-05-29T14:03:22Z",
+  "validation": { "schema_ok": true, "grounding_score": 0.94, "human_reviewed": false },
+  "status": "derived"                 // never "authoritative"
+}</code></pre>
+  <div class="callout">
+    <span class="label">Why this matters</span>
+    With <code>as_of_event_offset</code> + <code>source_event_ids</code>, "reconstruct what the system showed
+    on the morning of the 12th" becomes a query, not an archaeology project.
+  </div>
+
+  <h2>The regeneration pipeline</h2>
+  <p>This is the payoff of the derived-data posture (DDIA Ch 11, <em>"Reprocessing data for application
+  evolution"</em>). Shipping a better model or prompt is a replay, not a risky migration.</p>
+
+  <div class="diagram">
+    <svg viewBox="0 0 640 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Regeneration pipeline">
+      <style>
+        .nt{fill:#1f2328;font-family:-apple-system,Segoe UI,sans-serif;font-weight:600;font-size:12.5px;text-anchor:middle;}
+        .ns{fill:#57606a;font-family:-apple-system,Segoe UI,sans-serif;font-size:10.5px;text-anchor:middle;}
+        .el{fill:#57606a;font-family:SF Mono,monospace;font-size:10px;text-anchor:middle;}
+        .n{fill:#ffffff;stroke:#d1d9e0;stroke-width:1.5;}
+        .dec{fill:#eff6fc;stroke:#0969da;stroke-width:1.5;}
+        .fail{fill:#fef2f2;stroke:#cf222e;stroke-width:1.5;}
+        .ok{fill:#ecfdf5;stroke:#0f766e;stroke-width:1.5;}
+        .edge{stroke:#8c959f;stroke-width:1.5;fill:none;}
+        .lblbg{fill:#f6f8fa;}
+      </style>
+      <defs>
+        <marker id="pb" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L7,3 L0,6 Z" fill="#8c959f"/>
+        </marker>
+      </defs>
+
+      <path class="edge" d="M240,72 L240,96" marker-end="url(#pb)"/>
+      <path class="edge" d="M240,152 L240,176" marker-end="url(#pb)"/>
+      <path class="edge" d="M240,232 L240,256" marker-end="url(#pb)"/>
+      <path class="edge" d="M240,312 L240,336" marker-end="url(#pb)"/>
+      <path class="edge" d="M240,392 L240,416" marker-end="url(#pb)"/>
+      <path class="edge" d="M240,472 L240,506" marker-end="url(#pb)"/>
+      <path class="edge" d="M360,446 L436,446" marker-end="url(#pb)"/>
+
+      <g><rect class="lblbg" x="246" y="481" width="48" height="14"/><text class="el" x="270" y="491">passes</text></g>
+      <g><rect class="lblbg" x="365" y="424" width="66" height="14"/><text class="el" x="398" y="434">regression</text></g>
+
+      <rect class="n" x="120" y="20" width="240" height="52" rx="8"/>
+      <text class="nt" x="240" y="42">New model or prompt</text>
+      <text class="ns" x="240" y="59">version published</text>
+
+      <rect class="n" x="120" y="100" width="240" height="52" rx="8"/>
+      <text class="nt" x="240" y="122">Select scope</text>
+      <text class="ns" x="240" y="139">all patients / cohort / one</text>
+
+      <rect class="n" x="120" y="180" width="240" height="52" rx="8"/>
+      <text class="nt" x="240" y="202">Replay event log</text>
+      <text class="ns" x="240" y="219">up to each visit boundary</text>
+
+      <rect class="n" x="120" y="260" width="240" height="52" rx="8"/>
+      <text class="nt" x="240" y="282">Re-run agent</text>
+      <text class="ns" x="240" y="299">at new version</text>
+
+      <rect class="n" x="120" y="340" width="240" height="52" rx="8"/>
+      <text class="nt" x="240" y="362">Write NEW summary rows</text>
+      <text class="ns" x="240" y="379">old rows untouched</text>
+
+      <rect class="dec" x="120" y="416" width="240" height="54" rx="8"/>
+      <text class="nt" x="240" y="438">Eval gate</text>
+      <text class="ns" x="240" y="455">compare vs current on golden set</text>
+
+      <rect class="ok" x="120" y="506" width="240" height="54" rx="8"/>
+      <text class="nt" x="240" y="528">Atomic pointer swap</text>
+      <text class="ns" x="240" y="545">serving reads new version</text>
+
+      <rect class="fail" x="440" y="420" width="160" height="52" rx="8"/>
+      <text class="nt" x="520" y="442">Hold + alert</text>
+      <text class="ns" x="520" y="459">keep old version live</text>
+    </svg>
+    <div class="caption">Old and new summaries coexist (different version keys). The serving layer flips a pointer only after the eval gate passes, so a bad model never reaches a clinician.</div>
+  </div>
+
+  <h2>Guardrails: the threat model is human, not hardware</h2>
+  <p>DDIA Ch 1 names the dominant fault class for systems like ours: <strong>human errors and bad inputs</strong>,
+  not disk failure. For us the failure that matters is <em>a clinician acting on a hallucinated or stale
+  summary.</em> The validate step is built around that.</p>
+
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>Grounding &amp; faithfulness</h3>
+      <p>Every claim in a summary must trace to a source event. We score grounding (claim-to-source
+      attribution) and reject or flag summaries that assert facts not present in the input events.</p>
+    </div>
+    <div class="card">
+      <h3>Schema &amp; safety validation</h3>
+      <p>Output is validated against the summary schema before it can be written. Structural failures are
+      quarantined, never served. No free-text field bypasses validation.</p>
+    </div>
+    <div class="card">
+      <h3>Staleness guard</h3>
+      <p>A summary is stamped with <code>as_of_event_offset</code>. The UI refuses to present a summary as
+      current if newer visit events exist than the summary was derived from. (Ties to Ch 5; see
+      <a href="consistency.html">Consistency</a>.)</p>
+    </div>
+    <div class="card">
+      <h3>Human-in-the-loop checkpoint</h3>
+      <p>For defined high-risk content, a summary is marked <code>human_reviewed: false</code> until a
+      clinician confirms. The derived/authoritative distinction is enforced in the UI, not just the data.</p>
+    </div>
+  </div>
+
+  <h2>The eval loop</h2>
+  <p>The OLAP store doubles as the agent's regression harness. We maintain a golden
+  set of visits with known-good summaries and run every candidate <code>(model, prompt)</code> against it
+  before promotion. Production summaries are also sampled into the eval store for drift monitoring.</p>
+  <table>
+    <thead><tr><th>Eval dimension</th><th>What it catches</th><th>Gate</th></tr></thead>
+    <tbody>
+      <tr><td>Grounding / faithfulness</td><td>Hallucinated clinical facts</td><td>Hard block</td></tr>
+      <tr><td>Completeness</td><td>Dropped material events (e.g. a med change)</td><td>Hard block</td></tr>
+      <tr><td>Schema validity</td><td>Malformed output</td><td>Hard block</td></tr>
+      <tr><td>Consistency vs current</td><td>Regressions vs the live version</td><td>Review</td></tr>
+      <tr><td>Latency / cost (p95)</td><td>SLA &amp; budget regressions</td><td>Review</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout danger">
+    <span class="label">Non-negotiable</span>
+    A new version reaches a clinician only after passing the eval gate. The replay produces the candidate;
+    the gate decides whether to flip the serving pointer. Never the other way around.
+  </div>
+
+  <div class="pager">
+    <a href="index.html"><div class="dir">← Prev</div><div class="ttl">System Architecture</div></a>
+    <a class="next" href="data-model.html"><div class="dir">Next →</div><div class="ttl">Data Model &amp; Schema</div></a>
+  </div>
+
+  <footer class="site">Clinical Summarization · Architecture working doc</footer>
+</div>
+</body>
+</html>

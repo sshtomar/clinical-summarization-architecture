@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Data Model &amp; Schema · Clinical Summarization</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><span class="dot"></span> Clinical Summarization · Architecture</a>
+    <nav class="nav">
+      <a href="index.html">Architecture</a>
+      <a href="agent-design.html">Agent Design</a>
+      <a href="data-model.html" class="active">Data Model</a>
+      <a href="consistency.html">Consistency &amp; Correctness</a>
+    </nav>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="hero">
+    <div class="eyebrow">Data Model &amp; Schema</div>
+    <h1>Modeling visits and patients</h1>
+    <p class="lede">A visit is a self-contained document. A patient is a many-to-many web of providers,
+    facilities, and visits. We model each to its natural shape rather than forcing one model on both,
+    and we treat schema change as a first-class, versioned operation.</p>
+  </div>
+
+  <div class="callout">
+    <span class="label">The core tension (DDIA Ch 2)</span>
+    A <strong>visit</strong> reads and writes as a unit (note + observations + meds) → document model.
+    A <strong>patient</strong> is a graph of relationships across providers, facilities, and time →
+    relational/graph model. The chapter's rule, "document models lead to worse joins when data is
+    highly interconnected," is our decision tool.
+  </div>
+
+  <h2>Entity relationships</h2>
+  <div class="diagram">
+    <svg viewBox="0 0 900 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Entity relationship diagram">
+      <style>
+        .etitle{fill:#1f2328;font-family:-apple-system,Segoe UI,sans-serif;font-weight:700;font-size:12.5px;text-anchor:middle;}
+        .attr{fill:#1f2328;font-family:SF Mono,monospace;font-size:10.5px;}
+        .key{fill:#0969da;font-family:SF Mono,monospace;font-size:9.5px;font-weight:700;text-anchor:end;}
+        .typ{fill:#8c959f;font-family:SF Mono,monospace;font-size:9.5px;text-anchor:end;}
+        .ent{fill:#ffffff;stroke:#d1d9e0;stroke-width:1.5;}
+        .hdr{fill:#eff6fc;stroke:#d1d9e0;stroke-width:1.5;}
+        .simple{fill:#f6f8fa;stroke:#d1d9e0;stroke-width:1.5;}
+        .sep{stroke:#eef1f4;stroke-width:1;}
+        .rel{stroke:#8c959f;stroke-width:1.4;fill:none;}
+        .rlbl{fill:#57606a;font-family:SF Mono,monospace;font-size:10px;text-anchor:middle;}
+        .lblbg{fill:#f6f8fa;}
+      </style>
+
+      <!-- relationships (under entities) -->
+      <path class="rel" d="M150,147 L356,300"/>
+      <path class="rel" d="M435,93 L458,240"/>
+      <path class="rel" d="M620,93 L566,252"/>
+      <path class="rel" d="M150,55 C150,24 425,24 425,55"/>
+      <path class="rel" d="M376,398 L128,470"/>
+      <path class="rel" d="M440,398 L338,470"/>
+      <path class="rel" d="M570,330 L702,430"/>
+
+      <g><rect class="lblbg" x="200" y="208" width="98" height="14"/><text class="rlbl" x="249" y="218">has many · 1:N</text></g>
+      <g><rect class="lblbg" x="420" y="158" width="84" height="14"/><text class="rlbl" x="462" y="168">attends · 1:N</text></g>
+      <g><rect class="lblbg" x="558" y="161" width="74" height="14"/><text class="rlbl" x="595" y="171">hosts · 1:N</text></g>
+      <g><rect class="lblbg" x="232" y="13" width="110" height="14"/><text class="rlbl" x="287" y="23">care team · M:N</text></g>
+      <g><rect class="lblbg" x="196" y="435" width="92" height="14"/><text class="rlbl" x="242" y="445">contains · 1:N</text></g>
+      <g><rect class="lblbg" x="360" y="433" width="86" height="14"/><text class="rlbl" x="403" y="443">records · 1:N</text></g>
+      <g><rect class="lblbg" x="596" y="367" width="112" height="14"/><text class="rlbl" x="652" y="377">derives · 1:1 / ver</text></g>
+
+      <!-- PATIENT (detailed) -->
+      <rect class="ent" x="40" y="55" width="200" height="92" rx="7"/>
+      <path class="hdr" d="M40,62 a7,7 0 0 1 7,-7 H233 a7,7 0 0 1 7,7 V81 H40 Z"/>
+      <text class="etitle" x="140" y="74">PATIENT</text>
+      <line class="sep" x1="40" y1="103" x2="240" y2="103"/>
+      <line class="sep" x1="40" y1="125" x2="240" y2="125"/>
+      <text class="attr" x="50" y="96">patient_id</text><text class="key" x="230" y="96">PK</text>
+      <text class="attr" x="50" y="118">mrn</text><text class="typ" x="230" y="118">string</text>
+      <text class="attr" x="50" y="140">demographics</text><text class="typ" x="230" y="140">json</text>
+
+      <!-- VISIT (detailed) -->
+      <rect class="ent" x="350" y="240" width="220" height="158" rx="7"/>
+      <path class="hdr" d="M350,247 a7,7 0 0 1 7,-7 H563 a7,7 0 0 1 7,7 V266 H350 Z"/>
+      <text class="etitle" x="460" y="259">VISIT</text>
+      <line class="sep" x1="350" y1="288" x2="570" y2="288"/>
+      <line class="sep" x1="350" y1="310" x2="570" y2="310"/>
+      <line class="sep" x1="350" y1="332" x2="570" y2="332"/>
+      <line class="sep" x1="350" y1="354" x2="570" y2="354"/>
+      <line class="sep" x1="350" y1="376" x2="570" y2="376"/>
+      <text class="attr" x="360" y="282">visit_id</text><text class="key" x="560" y="282">PK</text>
+      <text class="attr" x="360" y="304">patient_id</text><text class="key" x="560" y="304">FK</text>
+      <text class="attr" x="360" y="326">provider_id</text><text class="key" x="560" y="326">FK</text>
+      <text class="attr" x="360" y="348">facility_id</text><text class="key" x="560" y="348">FK</text>
+      <text class="attr" x="360" y="370">occurred_at</text><text class="typ" x="560" y="370">datetime</text>
+      <text class="attr" x="360" y="392">note</text><text class="typ" x="560" y="392">json</text>
+
+      <!-- SUMMARY (detailed) -->
+      <rect class="ent" x="650" y="430" width="210" height="136" rx="7"/>
+      <path class="hdr" d="M650,437 a7,7 0 0 1 7,-7 H853 a7,7 0 0 1 7,7 V456 H650 Z"/>
+      <text class="etitle" x="755" y="449">SUMMARY</text>
+      <line class="sep" x1="650" y1="478" x2="860" y2="478"/>
+      <line class="sep" x1="650" y1="500" x2="860" y2="500"/>
+      <line class="sep" x1="650" y1="522" x2="860" y2="522"/>
+      <line class="sep" x1="650" y1="544" x2="860" y2="544"/>
+      <text class="attr" x="660" y="472">summary_id</text><text class="key" x="850" y="472">PK</text>
+      <text class="attr" x="660" y="494">visit_id</text><text class="key" x="850" y="494">FK</text>
+      <text class="attr" x="660" y="516">as_of_event_offset</text><text class="typ" x="850" y="516">int</text>
+      <text class="attr" x="660" y="538">model_version</text><text class="typ" x="850" y="538">string</text>
+      <text class="attr" x="660" y="560">prompt_version</text><text class="typ" x="850" y="560">string</text>
+
+      <!-- simple entities -->
+      <rect class="simple" x="360" y="55" width="150" height="38" rx="7"/>
+      <text class="etitle" x="435" y="79">PROVIDER</text>
+      <rect class="simple" x="560" y="55" width="150" height="38" rx="7"/>
+      <text class="etitle" x="635" y="79">FACILITY</text>
+      <rect class="simple" x="40" y="470" width="170" height="38" rx="7"/>
+      <text class="etitle" x="125" y="494">OBSERVATION</text>
+      <rect class="simple" x="250" y="470" width="170" height="38" rx="7"/>
+      <text class="etitle" x="335" y="494">MEDICATION</text>
+    </svg>
+    <div class="caption">The patient ↔ provider relationship is genuinely many-to-many (a patient sees many providers; a provider sees many patients): the classic signal that a pure document model will fight you.</div>
+  </div>
+
+  <h2>The split that follows</h2>
+  <div class="grid grid-2">
+    <div class="card">
+      <span class="pill azure">Cosmos DB (document)</span>
+      <h3>Visits as documents</h3>
+      <p>A visit is read and written whole, partitioned by <code>patient_id</code>. Self-contained,
+      no joins on the hot path, and it maps cleanly onto the OLTP "fetch this patient's prior visits"
+      access pattern that feeds the agent.</p>
+    </div>
+    <div class="card">
+      <span class="pill azure">Azure SQL / graph (relational)</span>
+      <h3>Patient ↔ care-team web as relations</h3>
+      <p>Provider, facility, and patient-relationship data lives where many-to-many joins are cheap and
+      consistent. Keep the interconnected graph out of the document so the document stays simple.</p>
+    </div>
+  </div>
+  <p class="kicker">Ch 2 also notes a graph model (e.g. provider ↔ patient ↔ facility ↔ referral chains)
+  becomes worth it only if those relationships get genuinely complex. Know it exists; don't over-invest early.</p>
+
+  <h2>The visit document</h2>
+  <p>The shape we'd store in Cosmos, partitioned by <code>patient_id</code>:</p>
+<pre><code>{
+  "visit_id": "V-2026-0512-0033",
+  "patient_id": "P-00482",          // partition key
+  "provider_id": "PR-118",          // reference, not embedded
+  "facility_id": "F-07",
+  "occurred_at": "2026-05-12T09:15:00Z",
+  "schema_version": "visit.v3",     // explicit, for evolution
+  "note": { "chief_complaint": "...", "assessment": "...", "plan": "..." },
+  "observations": [
+    { "code": "8480-6", "system": "LOINC", "value": 138, "unit": "mmHg" }
+  ],
+  "medications": [
+    { "rxnorm": "860975", "name": "metformin", "action": "continued" }
+  ],
+  "source": { "feed": "HL7v2-ADT", "ingested_at": "2026-05-12T09:16:11Z" }
+}</code></pre>
+  <p>References (<code>provider_id</code>, <code>facility_id</code>) point out to the relational store
+  rather than embedding mutable provider data, so a provider's details changing doesn't require
+  rewriting every historical visit.</p>
+
+  <h2>The FHIR / HL7 boundary</h2>
+  <p>Our sources speak FHIR and HL7v2; those standards version and vary by sender. DDIA Ch 4 is the mental
+  model for the boundary: translate external formats into our internal event schema at ingestion, and never
+  let an upstream format change ripple uncontrolled into storage.</p>
+  <div class="card">
+    <ul>
+      <li><strong>Translate at the edge.</strong> An ingestion adapter maps FHIR/HL7 → internal clinical
+      event. The internal schema is ours to control and version.</li>
+      <li><strong>Preserve the raw payload.</strong> Keep the original FHIR/HL7 message alongside the
+      derived event (in the log) so we can re-translate if our mapping improves.</li>
+      <li><strong>Version the mapping.</strong> The translation logic is versioned like the prompt:
+      a mapping fix is a replay, consistent with the derived-data posture.</li>
+    </ul>
+  </div>
+
+  <h2>Schema evolution: backward &amp; forward compatibility</h2>
+  <p>We plan to store events forever and re-derive. That only works if old readers tolerate new fields and
+  new readers tolerate old data (DDIA Ch 4). The discipline:</p>
+  <table>
+    <thead><tr><th>Rule</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Every record carries an explicit <code>schema_version</code></td><td>Readers branch on it; no guessing</td></tr>
+      <tr><td>Add fields as optional; never repurpose a field's meaning</td><td>Backward compatibility for old data</td></tr>
+      <tr><td>New readers handle missing fields gracefully</td><td>Forward compatibility for old readers in flight</td></tr>
+      <tr><td>Deprecate by adding, migrate by replay; never mutate history</td><td>Audit integrity; events are immutable truth</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout truth">
+    <span class="label">The summary schema evolves too</span>
+    Our own derived summary schema will change as the product matures. Because summaries are regenerable,
+    a summary-schema change is handled the same way as a model change: bump the version, replay, re-derive.
+    History is never rewritten; new versions are written alongside.
+  </div>
+
+  <h2>Partitioning</h2>
+  <p>Mostly handled by Cosmos partition keys (DDIA Ch 6), but the choice is deliberate, not default:</p>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>✓ Partition by <code>patient_id</code> (hash)</h3>
+      <p>Our access pattern is "all of one patient's visits." Hashing by patient keeps a patient's data
+      co-located and spreads load evenly across partitions.</p>
+    </div>
+    <div class="card">
+      <h3>✗ Partition by time (range)</h3>
+      <p>A trap for us: range-by-time creates hot partitions on "today" and scatters a single patient's
+      history across every partition, the opposite of our read pattern.</p>
+    </div>
+  </div>
+
+  <div class="pager">
+    <a href="agent-design.html"><div class="dir">← Prev</div><div class="ttl">Agent / LLM Design</div></a>
+    <a class="next" href="consistency.html"><div class="dir">Next →</div><div class="ttl">Consistency &amp; Correctness</div></a>
+  </div>
+
+  <footer class="site">Clinical Summarization · Architecture working doc</footer>
+</div>
+</body>
+</html>
